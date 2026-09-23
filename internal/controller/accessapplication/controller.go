@@ -52,7 +52,7 @@ type Reconciler struct {
 // +kubebuilder:rbac:groups=networking.cloudflare-operator.io,resources=accessapplications,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=networking.cloudflare-operator.io,resources=accessapplications/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=networking.cloudflare-operator.io,resources=accessapplications/finalizers,verbs=update
-// +kubebuilder:rbac:groups=core,resources=secrets,verbs=get;list;watch
+// +kubebuilder:rbac:groups=core,resources=secrets,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -169,8 +169,20 @@ func (r *Reconciler) reconcileApplication(
 	// Build API parameters
 	params := r.buildAPIParams(ctx, app, appName, allowedIdps, policyIDs, apiResult.API)
 
+	// Resolve the OIDC issuer prefix before touching the application, so a
+	// freshly returned client secret is never held without a way to store it.
+	var authDomain string
+	if wantsClientSecret(app) {
+		authDomain, err = apiResult.API.GetAccessOrganizationAuthDomain(ctx)
+		if err != nil {
+			logger.Error(err, "Failed to get Access organization auth domain")
+			return r.setErrorStatus(ctx, app, err)
+		}
+	}
+
 	// Check if application exists
 	var result *cf.AccessApplicationResult
+	created := false
 	if app.Status.ApplicationID != "" {
 		// Try to get existing application
 		existing, err := apiResult.API.GetAccessApplication(ctx, app.Status.ApplicationID)
@@ -183,6 +195,7 @@ func (r *Reconciler) reconcileApplication(
 					logger.Error(err, "Failed to create AccessApplication")
 					return r.setErrorStatus(ctx, app, err)
 				}
+				created = true
 				r.Recorder.Event(app, corev1.EventTypeNormal, "Created",
 					fmt.Sprintf("AccessApplication '%s' created in Cloudflare", appName))
 			} else {
@@ -200,8 +213,15 @@ func (r *Reconciler) reconcileApplication(
 				"applicationID", existing.ID)
 		}
 	} else {
-		// Try to find existing by domain first
+		// Try to find existing by domain first. Only adopt an application of the
+		// same type: a SaaS app sharing a hostname with a self_hosted one must
+		// never take it over.
 		existing, err := apiResult.API.ListAccessApplicationsByDomain(ctx, params.Domain)
+		if err == nil && existing != nil && existing.Type != params.Type {
+			logger.Info("Existing AccessApplication with the same domain has a different type, not adopting",
+				"applicationID", existing.ID, "existingType", existing.Type, "type", params.Type)
+			existing = nil
+		}
 		if err == nil && existing != nil {
 			// Found existing, adopt it
 			logger.Info("Found existing AccessApplication in Cloudflare, adopting",
@@ -220,13 +240,25 @@ func (r *Reconciler) reconcileApplication(
 				logger.Error(err, "Failed to create AccessApplication")
 				return r.setErrorStatus(ctx, app, err)
 			}
+			created = true
 			r.Recorder.Event(app, corev1.EventTypeNormal, "Created",
 				fmt.Sprintf("AccessApplication '%s' created in Cloudflare", appName))
 		}
 	}
 
-	// Update status with success
-	return r.setSuccessStatus(ctx, app, apiResult.AccountID, result, policyIDs)
+	if !wantsClientSecret(app) {
+		return r.setSuccessStatus(ctx, app, apiResult.AccountID, result, policyIDs, nil)
+	}
+
+	result, secretCond, err := r.syncSaasClientSecret(
+		ctx, logger, app, apiResult.API, params, result, created, authDomain)
+	// errClientSecretNotReturned still records the application (so it is not
+	// created again); secretCond then turns Ready False.
+	if err != nil && !errors.Is(err, errClientSecretNotReturned) {
+		logger.Error(err, "Failed to sync OIDC client secret")
+		return r.setErrorStatus(ctx, app, err)
+	}
+	return r.setSuccessStatus(ctx, app, apiResult.AccountID, result, policyIDs, &secretCond)
 }
 
 // resolvePolicies resolves ReusablePolicyRefs to Cloudflare policy IDs.
@@ -604,7 +636,22 @@ func (r *Reconciler) setSuccessStatus(
 	accountID string,
 	result *cf.AccessApplicationResult,
 	policyIDs []string,
+	secretCond *metav1.Condition,
 ) (ctrl.Result, error) {
+	ready := metav1.Condition{
+		Type:               "Ready",
+		Status:             metav1.ConditionTrue,
+		ObservedGeneration: app.Generation,
+		Reason:             "Synced",
+		Message:            "AccessApplication synced to Cloudflare",
+		LastTransitionTime: metav1.Now(),
+	}
+	if secretCond != nil && secretCond.Status != metav1.ConditionTrue {
+		ready.Status = metav1.ConditionFalse
+		ready.Reason = "ClientSecretUnavailable"
+		ready.Message = secretCond.Message
+	}
+
 	err := controller.UpdateStatusWithConflictRetry(ctx, r.Client, app, func() {
 		app.Status.AccountID = accountID
 		app.Status.ApplicationID = result.ID
@@ -616,14 +663,10 @@ func (r *Reconciler) setSuccessStatus(
 		app.Status.ObservedGeneration = app.Generation
 		app.Status.ResolvedPolicyIDs = policyIDs
 
-		meta.SetStatusCondition(&app.Status.Conditions, metav1.Condition{
-			Type:               "Ready",
-			Status:             metav1.ConditionTrue,
-			ObservedGeneration: app.Generation,
-			Reason:             "Synced",
-			Message:            "AccessApplication synced to Cloudflare",
-			LastTransitionTime: metav1.Now(),
-		})
+		meta.SetStatusCondition(&app.Status.Conditions, ready)
+		if secretCond != nil {
+			meta.SetStatusCondition(&app.Status.Conditions, *secretCond)
+		}
 	})
 
 	if err != nil {
@@ -892,6 +935,8 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&networkingv1alpha2.AccessApplication{}).
+		// Re-reconcile when an OIDC client secret Secret is deleted or edited.
+		Owns(&corev1.Secret{}).
 		Watches(
 			&networkingv1alpha2.AccessIdentityProvider{},
 			handler.EnqueueRequestsFromMapFunc(r.findAccessApplicationsForIdentityProvider),

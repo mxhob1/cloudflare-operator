@@ -61,6 +61,7 @@ type CloudflareClient interface {
 	DeleteAccessApplication(ctx context.Context, applicationID string) error
 	ListAccessApplicationsByName(ctx context.Context, name string) (*AccessApplicationResult, error)
 	ListAccessApplicationsByDomain(ctx context.Context, domain string) (*AccessApplicationResult, error)
+	GetAccessOrganizationAuthDomain(ctx context.Context) (string, error)
 
 	// Access Policy operations
 	CreateAccessPolicy(ctx context.Context, params AccessPolicyParams) (*AccessPolicyResult, error)

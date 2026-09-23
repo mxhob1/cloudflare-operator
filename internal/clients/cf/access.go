@@ -5,6 +5,7 @@ package cf
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/cloudflare/cloudflare-go"
@@ -218,6 +219,9 @@ type AccessApplicationResult struct {
 	AllowedIdps            []string
 	AutoRedirectToIdentity bool
 	SaasAppClientID        string
+	// SaasAppClientSecret is the OIDC client secret, when Cloudflare includes
+	// it in the response (at least on create). Never log it.
+	SaasAppClientSecret string
 }
 
 // CreateAccessApplication creates a new Access Application.
@@ -1941,6 +1945,28 @@ func (c *API) ListAccessApplicationsByDomain(ctx context.Context, domain string)
 	return nil, fmt.Errorf("access application not found: %s", domain)
 }
 
+// GetAccessOrganizationAuthDomain returns the Zero Trust organization's auth
+// domain (e.g. "team.cloudflareaccess.com"), which prefixes OIDC issuer URLs.
+func (c *API) GetAccessOrganizationAuthDomain(ctx context.Context) (string, error) {
+	if _, err := c.GetAccountId(ctx); err != nil {
+		c.Log.Error(err, "error getting account ID")
+		return "", err
+	}
+
+	rc := cloudflare.AccountIdentifier(c.ValidAccountId)
+
+	org, _, err := c.CloudflareClient.GetAccessOrganization(ctx, rc, cloudflare.GetAccessOrganizationParams{})
+	if err != nil {
+		c.Log.Error(err, "error getting access organization")
+		return "", err
+	}
+	if org.AuthDomain == "" {
+		return "", errors.New("access organization has no auth domain")
+	}
+
+	return org.AuthDomain, nil
+}
+
 // ============================================================================
 // Conversion helper functions for AccessApplication
 // ============================================================================
@@ -1960,10 +1986,11 @@ func convertAccessApplicationToResult(app cloudflare.AccessApplication, _ string
 		}
 	}
 
-	// Extract SaaS app client ID if available
-	var saasAppClientID string
+	// Extract SaaS app client credentials if available
+	var saasAppClientID, saasAppClientSecret string
 	if app.SaasApplication != nil {
 		saasAppClientID = app.SaasApplication.ClientID
+		saasAppClientSecret = app.SaasApplication.ClientSecret
 	}
 
 	return &AccessApplicationResult{
@@ -1977,6 +2004,7 @@ func convertAccessApplicationToResult(app cloudflare.AccessApplication, _ string
 		AllowedIdps:            app.AllowedIdps,
 		AutoRedirectToIdentity: autoRedirect,
 		SaasAppClientID:        saasAppClientID,
+		SaasAppClientSecret:    saasAppClientSecret,
 	}
 }
 

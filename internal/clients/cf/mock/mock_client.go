@@ -609,6 +609,21 @@ func (mr *MockCloudflareClientMockRecorder) GetAccessIdentityProvider(ctx, idpID
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAccessIdentityProvider", reflect.TypeOf((*MockCloudflareClient)(nil).GetAccessIdentityProvider), ctx, idpID)
 }
 
+// GetAccessOrganizationAuthDomain mocks base method.
+func (m *MockCloudflareClient) GetAccessOrganizationAuthDomain(ctx context.Context) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetAccessOrganizationAuthDomain", ctx)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetAccessOrganizationAuthDomain indicates an expected call of GetAccessOrganizationAuthDomain.
+func (mr *MockCloudflareClientMockRecorder) GetAccessOrganizationAuthDomain(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAccessOrganizationAuthDomain", reflect.TypeOf((*MockCloudflareClient)(nil).GetAccessOrganizationAuthDomain), ctx)
+}
+
 // GetAccessPolicy mocks base method.
 func (m *MockCloudflareClient) GetAccessPolicy(ctx context.Context, applicationID, policyID string) (*cf.AccessPolicyResult, error) {
 	m.ctrl.T.Helper()

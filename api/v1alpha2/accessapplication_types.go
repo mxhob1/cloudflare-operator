@@ -374,6 +374,42 @@ type SaasApplicationConfig struct {
 	// HybridAndImplicitOptions configures hybrid and implicit flow options.
 	// +kubebuilder:validation:Optional
 	HybridAndImplicitOptions *HybridAndImplicitOptions `json:"hybridAndImplicitOptions,omitempty"`
+
+	// ClientSecretRef makes the operator write the OIDC client credentials
+	// (client ID, client secret and issuer URL) into a Secret in the
+	// AccessApplication's namespace. Only honoured when authType=oidc.
+	//
+	// Cloudflare returns the client secret only when the application is
+	// created. If the Secret is later lost the operator re-mints the
+	// application (a new client ID and secret, and so a new issuer URL),
+	// so consumers must read all three keys from the Secret.
+	// +kubebuilder:validation:Optional
+	ClientSecretRef *SaasClientSecretRef `json:"clientSecretRef,omitempty"`
+}
+
+// SaasClientSecretRef defines where to store OIDC SaaS client credentials.
+type SaasClientSecretRef struct {
+	// Name is the name of the Secret to create/update.
+	// The Secret is created in the same namespace as the AccessApplication
+	// and is owned by it (garbage-collected when the application is deleted).
+	// +kubebuilder:validation:Required
+	Name string `json:"name"`
+
+	// ClientIDKey is the key for the OIDC client ID.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:default="client-id"
+	ClientIDKey string `json:"clientIdKey,omitempty"`
+
+	// ClientSecretKey is the key for the OIDC client secret.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:default="client-secret"
+	ClientSecretKey string `json:"clientSecretKey,omitempty"`
+
+	// IssuerKey is the key for the OIDC issuer URL
+	// (https://<team>.cloudflareaccess.com/cdn-cgi/access/sso/oidc/<client-id>).
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:default="issuer"
+	IssuerKey string `json:"issuerKey,omitempty"`
 }
 
 // SAMLAttributeConfig represents a custom SAML attribute.

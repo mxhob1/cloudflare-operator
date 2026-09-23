@@ -162,8 +162,9 @@ The following rule types are supported for `include`, `exclude`, and `require` a
 | `domain` | string | Configured domain |
 | `selfHostedDomains` | []string | All configured domains |
 | `state` | string | Current state |
+| `saasAppClientId` | string | OIDC client ID (SaaS OIDC apps) |
 | `resolvedPolicies` | []ResolvedPolicyStatus | Resolved policy information |
-| `conditions` | []Condition | Standard Kubernetes conditions |
+| `conditions` | []Condition | Standard Kubernetes conditions. SaaS OIDC apps with `saasApp.clientSecretRef` also report `ClientSecretSynced` |
 
 ## Examples
 
@@ -304,6 +305,51 @@ spec:
   cloudflare:
     accountId: "<account-id>"
     domain: example.com
+    secret: cloudflare-credentials
+```
+
+### SaaS OIDC Application with Client Credentials Secret
+
+Cloudflare returns an OIDC SaaS application's client secret only when the
+application is created. Set `saasApp.clientSecretRef` and the operator writes
+the credentials into a Secret owned by the AccessApplication:
+
+| Key (default) | Content |
+|---------------|---------|
+| `client-id` | OIDC client ID |
+| `client-secret` | OIDC client secret |
+| `issuer` | `https://<team>.cloudflareaccess.com/cdn-cgi/access/sso/oidc/<client-id>` |
+
+If the Secret is deleted, or holds another application's credentials, the
+operator re-mints the application (deletes and recreates it) to obtain new
+credentials. The client ID, and therefore the issuer URL, changes on re-mint,
+so consumers should read all three keys from the Secret. If Cloudflare creates
+an application without returning its secret, the operator sets
+`ClientSecretSynced=False` (reason `NotReturnedByCloudflare`) and stops
+re-minting until the spec changes.
+
+```yaml
+apiVersion: networking.cloudflare-operator.io/v1alpha2
+kind: AccessApplication
+metadata:
+  name: netbox-oidc
+  namespace: apps
+spec:
+  name: NetBox (OIDC)
+  domain: netbox-oidc.example.com
+  type: saas
+  saasApp:
+    authType: oidc
+    redirectUris:
+      - https://netbox.example.com/oauth/complete/oidc/
+    scopes: [openid, email, profile]
+    grantTypes: [authorization_code]
+    clientSecretRef:
+      name: netbox-oidc-client
+  reusablePolicyRefs:
+    - name: employees
+  cloudflare:
+    accountId: "<account-id>"
     secret: cloudflare-credentials
 ```
 

@@ -1874,6 +1874,41 @@ spec:
                     - saml
                     - oidc
                     type: string
+                  clientSecretRef:
+                    description: |-
+                      ClientSecretRef makes the operator write the OIDC client credentials
+                      (client ID, client secret and issuer URL) into a Secret in the
+                      AccessApplication's namespace. Only honoured when authType=oidc.
+
+                      Cloudflare returns the client secret only when the application is
+                      created. If the Secret is later lost the operator re-mints the
+                      application (a new client ID and secret, and so a new issuer URL),
+                      so consumers must read all three keys from the Secret.
+                    properties:
+                      clientIdKey:
+                        default: client-id
+                        description: ClientIDKey is the key for the OIDC client ID.
+                        type: string
+                      clientSecretKey:
+                        default: client-secret
+                        description: ClientSecretKey is the key for the OIDC client
+                          secret.
+                        type: string
+                      issuerKey:
+                        default: issuer
+                        description: |-
+                          IssuerKey is the key for the OIDC issuer URL
+                          (https://<team>.cloudflareaccess.com/cdn-cgi/access/sso/oidc/<client-id>).
+                        type: string
+                      name:
+                        description: |-
+                          Name is the name of the Secret to create/update.
+                          The Secret is created in the same namespace as the AccessApplication
+                          and is owned by it (garbage-collected when the application is deleted).
+                        type: string
+                    required:
+                    - name
+                    type: object
                   consumerServiceUrl:
                     description: ConsumerServiceURL is the SAML consumer service URL.
                     type: string
